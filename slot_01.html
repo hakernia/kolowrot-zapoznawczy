@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Advent Calendar</title>
+<style>
+</style>
+	<link rel="stylesheet" href="styles_01.css">
+</head>
+<body>
+
+    <div id="slot-machine" class="slot-machine">
+	<!--
+        <div class="slot-window">
+			<div class="slot-roll" id="slot1"></div>
+		</div>
+        <div class="slot-window">
+			<div class="slot-roll" id="slot2"></div>
+		</div>
+        <div class="slot-window">
+			<div class="slot-roll" id="slot3"></div>
+		</div>
+	-->
+    </div>
+    <button id="spinButton">Gotowi?</button>
+
+	<script src="array_set_manager.js"></script>
+	
+	<script>
+		let numSlots = 0;
+	    const steadyTicksSound = new Audio('steady-ticks.mp3');
+	    const slowingTicksSound = new Audio('slowing-ticks.mp3');
+	    const stopTickSound = new Audio('stop-tick.mp3');
+
+		const targetMatchRules = [];  // empty = all rolls random
+
+		const spinButton = document.getElementById("spinButton");
+		let nrPokrecenia = 0;
+	
+	
+		//const IMAGE_COUNT = 25;
+		const INITIAL_SPEED = 13.2;
+		const SPEED_DECREASE_STEP = 0.005;
+		let speed = INITIAL_SPEED;
+		let lastFrameBky = 0;
+		let state = 0;
+		const ALL_STOPPED = 0;
+		const READY_TO_SPIN = 1;
+		const SPEED_UP = 2;
+		const ROLLING_DOWN = 3;
+		
+		const SEL_MODE_RANDOM = 0;
+		const SEL_MODE_DETERMINISTIC = 1;
+
+		const dir = 1;
+
+
+		function getBackgroundImageDimensions(element) {
+			// Get the background image URL from the element
+			const backgroundImage = getComputedStyle(element).backgroundImage;
+			const urlMatch = backgroundImage.match(/url\(['"]?(.*?)['"]?\)/);
+		
+			if (!urlMatch) {
+				console.error("No background image found!");
+				return null;
+			}
+		
+			const imageUrl = urlMatch[1];
+			
+			// Create an off-screen image to load the background image
+			const img = new Image();
+			img.src = imageUrl;
+		
+			// Return a Promise that resolves when the image loads
+			return new Promise((resolve, reject) => {
+				img.onload = () => {
+					resolve({
+						width: img.naturalWidth,
+						height: img.naturalHeight,
+					});
+				};
+				img.onerror = reject;
+			});
+		}
+
+		class Animat {
+			constructor(fname, w,h,selectionMode, elemId, frame,speed, keyframes) {
+				this.usedFrames = [];
+				this.fname = fname;
+				this.w = w;
+				this.h = h;
+				this.selectionMode = selectionMode;
+				this.selOrder = [];
+				this.imageCount = 1;  // init
+				this.keyframes = keyframes;
+				this.startFrame = localStorage.getItem(elemId + "-startFrame");
+				if(this.startFrame)
+					this.startFrame = Number(this.startFrame);
+				else
+					this.startFrame = keyframes[0];
+				this.endFrame = localStorage.getItem(elemId + "-endFrame");
+				if(this.endFrame)
+					this.endFrame = Number(this.endFrame)
+				else
+					this.endFrame = keyframes[1];
+				this.elemId = elemId;
+				this.frame = frame;
+				this.targetFrame = localStorage.getItem(elemId + "-targetFrame")
+				if(this.targetFrame)
+					this.targetFrame = Number(this.targetFrame);
+				else
+					this.targetFrame = frame;
+				this.speed = speed;
+				this.bkx = 0;
+				this.bky = 0;
+				this.isRolling = false;
+				this.isCentering = false;
+				
+				
+				numSlots += 1;
+				const slotContainer = document.getElementById("slot-machine");
+				const slotWindowDiv = document.createElement("div");
+				slotWindowDiv.className = "slot-window";
+				slotWindowDiv.style.width  = this.w + "px";
+				slotWindowDiv.style.height = this.h + "px";
+				slotContainer.appendChild(slotWindowDiv);
+				const slotRollDiv = document.createElement("div");
+				slotRollDiv.id = "slot" + numSlots; // Adding an ID
+				slotRollDiv.className = "slot-roll";
+				slotWindowDiv.appendChild(slotRollDiv);
+
+				this.img = document.getElementById(slotRollDiv.id); //elemId);
+				this.img.style.backgroundImage = "url('"+fname+"')";
+
+
+				getBackgroundImageDimensions(this.img).then(dimensions => {
+					this.naturalWidth = dimensions.width;
+					this.naturalHeight = dimensions.height;
+					
+					this.imageCount = Math.floor(this.naturalHeight / this.naturalWidth);
+					
+					this.scaleFactor = this.h * this.imageCount / this.naturalHeight;
+					
+					if(selectionMode === SEL_MODE_DETERMINISTIC)
+						this.selOrder = deterministicShuffle(this.imageCount, 12345);
+					else
+						this.selOrder = Array.from({ length: this.imageCount }, (_, i) => i + 1);
+					
+				}).catch(error => {
+				    console.error("Failed to load the background image", error);
+				});
+
+				
+				
+				
+				//this.naturalWidth = this.img.naturalWidth;
+				//this.naturalHeight = this.img.naturalHeight;
+				/*
+				this.img.addEventListener("mouseenter", (event) => onHoverIn(event, "Hello, hovered In"));
+				this.img.addEventListener("mouseleave", (event) => onHoverOut(event, "Hello, hovered Out"));
+				this.img.addEventListener("click", (event) => onClick(event, "Hello, hovered Out"));
+				*/
+			}
+			
+			tick() {
+				if(this.isRolling || this.isCentering) {
+
+					if(this.isRolling) {
+						if(Math.floor(this.targetFrame) === Math.floor(this.bky / (this.h / this.scaleFactor))) {
+							this.isRolling = false;
+							if(this.targetFrame < this.bky / (this.h / this.scaleFactor))
+								this.isCentering = true;
+						} else {
+							this.bky = (this.bky + speed * dir) % (this.h * this.imageCount / this.scaleFactor);
+							this.img.style.backgroundPositionY = this.bky * this.scaleFactor + 'px';
+						}
+					}
+					if(this.isCentering) {
+						if(this.targetFrame + 0.001 > Math.floor(this.bky) / (this.h / this.scaleFactor)) {
+							this.isRolling = false;
+							this.isCentering = false;
+							this.img.style.backgroundPositionY = this.bky * this.scaleFactor + 'px';
+							return true;  // just stopped
+						}
+						this.bky = this.bky - (this.bky - this.targetFrame * this.h / this.scaleFactor * dir) * dir / 2;
+						this.img.style.backgroundPositionY = this.bky * this.scaleFactor + 'px';
+					}
+					if(lastFrameBky + 500 * dir < this.bky || lastFrameBky - 500 * dir > this.bky) {
+						lastFrameBky = this.bky;
+						playTickSound();
+					}
+					
+					if(!this.isRolling && !this.isCentering)
+						return true;  // just stopped
+				}
+				return false;  // no change (either keeps rolling or remains stopped)
+			}
+			
+			stopAtNearestFrame() {
+				this.targetFrame = Math.floor(this.bky / (this.h / this.scaleFactor));
+			}
+			
+			stopAtConsecutiveFrame() {
+				this.targetFrame = this.selOrder[nrPokrecenia % this.imageCount] - 1;
+			}
+			
+
+
+		//	selectRandomUnusedFrame() {
+		//		const frames = this.selectUnusedFrames();
+		//		frameNum = selectRandom
+		//	}
+		//	// selects next frame according to selectionMode for this roll
+		//	selectNextFrame() {
+		//		switch(this.selectionMode) {
+		//			case SEL_MODE_DETERMINISTIC:
+		//				this.stopAtConsecutiveFrame();
+		//				break;
+		//			case SEL_MODE_RANDOM:
+		//				this.targetFrame = Math.floor(Math.random() * this.imageCount);
+		//				break;
+		//			case SEL_MODE_RANDOM_UNUSED:
+		//				const frameNum = this.selectRandomUnusedFrame();
+		//				if(arr.length === 0) {
+		//					this.markAllFramesUnused();
+		//					frameNum = this.selectRandomUnusedFrame();
+		//					this.markFrameUsed(frameNum);
+		//				}
+		//			default: 
+		//				this.stopAtNearestFrame();
+		//		}
+		//	}
+
+			stopTheRoll(abrupt) {
+				//switch(this.selectionMode) {
+				//	case SEL_MODE_DETERMINISTIC:
+				//		this.stopAtConsecutiveFrame();
+				//		break;
+				//	case SEL_MODE_RANDOM:
+				//		if(abrupt)
+				//			this.stopAtNearestFrame();
+				//		else
+				//			this.targetFrame = Math.floor(Math.random() * this.imageCount);
+				//		break;
+				//	default: 
+				//		this.stopAtNearestFrame();
+				//}
+				this.targetFrame = selectedUnusedCombination[animsArray.indexOf(this)];
+			}
+
+		}
+		
+		function onHoverIn(event, msg) {
+				// event.target.style.backgroundColor 
+				animsArray.forEach( (anim, index) => {
+					if(event.target == anim.img)
+						anim.targetFrame = anim.endFrame;
+				});
+		}
+		function onHoverOut(event, msg) {
+				// event.target.style.backgroundColor 
+				animsArray.forEach( (anim, index) => {
+					if(event.target == anim.img)
+						anim.targetFrame = anim.startFrame;
+				});
+		}
+		function onClick(event, msg) {
+				// event.target.style.backgroundColor 
+				animsArray.forEach( (anim, index) => {
+					if(event.target == anim.img) {
+						anim.startFrame = anim.keyframes[2];
+						anim.endFrame = anim.keyframes[2];
+						anim.targetFrame = anim.keyframes[2];
+
+						localStorage.setItem(anim.elemId + "-startFrame", anim.startFrame);
+						localStorage.setItem(anim.elemId + "-endFrame", anim.endFrame);
+						localStorage.setItem(anim.elemId + "-targetFrame", anim.targetFrame);
+					}
+				});
+		}
+
+		function deterministicShuffle(n, salt) {
+			// Inicjalizacja tablicy od 1 do n
+			const array = Array.from({ length: n }, (_, i) => i + 1);
+
+			// Prosta funkcja hashująca (deterministyczna "losowość")
+			function simpleHash(i, salt) {
+				let hash = 0;
+				const str = `${salt}:${i}`;
+				for (let char of str) {
+					hash = (hash * 31 + char.charCodeAt(0)) % 1_000_000_007;
+				}
+				return hash;
+			}
+
+			// Fisher-Yates shuffle z deterministycznym random
+			for (let i = array.length - 1; i > 0; i--) {
+				const randValue = simpleHash(i, salt);
+				const j = randValue % (i + 1);
+				// Zamiana elementów array[i] i array[j]
+				[array[i], array[j]] = [array[j], array[i]];
+			}
+		
+			return array;
+		}
+
+		//// Przykład użycia
+		//const n = 10;
+		//const salt = "example_salt";
+		//console.log(deterministicShuffle(n, salt));
+
+
+
+
+	function stopRandomRollingRoll() {
+		const rollingRolls = [];
+		animsArray.forEach( (anim, index) => {
+			if(anim.isRolling)
+				rollingRolls.push(index);
+		});
+		const randomRollingRollsItem = Math.floor(Math.random() * rollingRolls.length);
+		const randomAnimsArrayItem = rollingRolls[randomRollingRollsItem];
+		anim = animsArray[randomAnimsArrayItem];
+		anim.stopTheRoll(true);
+		return rollingRolls.length - 1;
+	}
+	
+	
+	function selectUnusedRollCombination() {
+		if (uniqueKeys.length === 0) {
+			if(setManager.getUnusedCount() === 0)
+				setManager.markAllUnused();
+			uniqueKeys = setManager.getUniqueFirstElementsOfUnused();
+		}
+		const keyIdx = Math.floor(Math.random() * uniqueKeys.length);
+		const key = uniqueKeys[keyIdx];
+		const filteredUnusedCombinations = setManager.getUnusedWithFirstElement(key);
+		
+		selectedUnusedCombination = filteredUnusedCombinations[Math.floor(Math.random() * filteredUnusedCombinations.length)];
+		setManager.markUsed(selectedUnusedCombination);
+		//uniqueKeys = setManager.getUniqueFirstElementsOfUnused();
+		uniqueKeys.splice(keyIdx, 1);
+
+		console.log("setManager.numbers:" + setManager.numbers);
+		console.log("key: " + key + " selectedUnusedCombination:" + selectedUnusedCombination);
+		//selectedUnusedCombination.forEach((frameNum, idx) => {
+		//	console.log("frameNum:" + frameNum + " idx:" + idx);
+		//	if(frameNum > -1)
+		//		animsArray[idx].targetFrame = frameNum;
+		//});
+	}
+
+	document.getElementById('spinButton').addEventListener('click', () => {
+/*
+		const slots = document.querySelectorAll('.slot-roll');
+		
+		const allStopped = animsArray.every((anim) => {
+			return !anim.isRolling;
+		});
+		if(!allStopped)
+			return;
+		
+		animsArray.forEach( (anim, index) => {
+			const randomDuration = 2 + Math.floor(Math.random() * 5); // 1-5s
+			setTimeout(() => {
+				anim.targetFrame = Math.floor(Math.random() * 10); // assumed 10 frames
+			}, randomDuration * 1000);
+			console.log(index + " " + randomDuration);
+			anim.targetFrame = -1;
+			anim.isCentering = false;
+			anim.isRolling = true;
+		});
+		speed = INITIAL_SPEED;
+*/
+	});
+
+	function playSteadyTicks() {
+		steadyTicksSound.loop = true;
+		steadyTicksSound.currentTime = 0;
+		steadyTicksSound.play();
+	}
+	function playSlowingTicks() {
+		steadyTicksSound.pause();
+		slowingTicksSound.loop = false;
+		slowingTicksSound.currentTime = 0;
+		slowingTicksSound.play();
+	}
+	function playStopTick() {
+		stopTickSound.loop = false;
+		stopTickSound.currentTime = 0;
+		stopTickSound.play();
+	}
+
+	function makeButtonSpin() {
+		spinButton.innerHTML = "Kręć";
+	}
+	function makeButtonStop() {
+		spinButton.innerHTML = "Stop";
+	}
+		
+	function getReadyToSpin() {
+		state = READY_TO_SPIN;
+		makeButtonSpin();
+	}
+	function rollUp() {
+		if(state === READY_TO_SPIN) {
+			nrPokrecenia++;
+			animsArray.forEach( (anim, index) => {
+				anim.targetFrame = -1;
+				anim.isCentering = false;
+				anim.isRolling = true;
+			});
+			speed = INITIAL_SPEED;
+			state = SPEED_UP;
+			console.log('Pointer pressed (mouse or touch)');
+			playSteadyTicks();
+		}
+	}
+
+	function rollDown() {
+		if(state === SPEED_UP) {
+			selectUnusedRollCombination();
+			animsArray.forEach( (anim, index) => {
+				const randomDuration = 2 + Math.floor(Math.random() * 5); // 1-5s
+				setTimeout(() => {
+					//anim.targetFrame = Math.floor(Math.random() * anim.imageCount); // assumed 10 frames
+					anim.stopTheRoll(false);
+					//anim.targetFrame = 
+				}, randomDuration * 1000);
+			});
+			state = ROLLING_DOWN;
+			console.log('Pointer released (mouse or touch)');
+			playSlowingTicks();
+			makeButtonStop();
+		}
+	}
+
+	function hitSpinButton() {
+		if(state === ALL_STOPPED)
+			getReadyToSpin();
+		else 
+		if(state === READY_TO_SPIN)
+			rollUp();
+		else
+		if(state === ROLLING_DOWN) {
+			//selectUnusedRollCombination();
+			stopRandomRollingRoll();
+		}
+	}
+	function releaseSpinButton() {
+		if(state != ALL_STOPPED)
+			rollDown();
+	}
+	
+	document.getElementById('spinButton').addEventListener('pointerdown', (event) => {
+		hitSpinButton(event);
+	});
+	
+	document.getElementById('spinButton').addEventListener('pointerup', (event) => {
+		releaseSpinButton()
+	});
+	
+	document.getElementById('spinButton').addEventListener('mouseleave', (event) => {
+		releaseSpinButton()
+	});
+	
+    // Add a keydown event listener to the element
+    spinButton.addEventListener("keydown", (event) => {
+        // Check if the pressed key is Space (key code 32 or key name ' ')
+        if (event.code === "Space") {
+            event.preventDefault(); // Prevent default behavior (e.g., scrolling)
+            console.log("Spacebar pressed while the element is in focus!");
+			hitSpinButton(event);
+        }
+    });
+
+    // Add a keydown event listener to the element
+    spinButton.addEventListener("keyup", (event) => {
+        // Check if the pressed key is Space (key code 32 or key name ' ')
+        if (event.code === "Space") {
+            event.preventDefault(); // Prevent default behavior (e.g., scrolling)
+            console.log("Spacebar pressed while the element is in focus!");
+			releaseSpinButton();
+        }
+    });
+
+
+
+
+function playTickSound() {
+	return;
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const oscillator = audioContext.createOscillator();
+    const gainNode = audioContext.createGain();
+
+    oscillator.type = 'square'; // Waveform for the "tick" sound
+    oscillator.frequency.setValueAtTime(1000, audioContext.currentTime); // 1000 Hz frequency
+    gainNode.gain.setValueAtTime(0.2, audioContext.currentTime); // Volume control
+
+    oscillator.connect(gainNode);
+    gainNode.connect(audioContext.destination);
+
+    oscillator.start();
+    oscillator.stop(audioContext.currentTime + 0.005); // Play for 0.1 seconds
+}
+
+
+
+		const animsArray = [];
+
+		animsArray.push( new Animat('rolka_osoby.png', 250,250,SEL_MODE_DETERMINISTIC, 'slot3', 1,1, [1,5,10]) );
+		animsArray.push( new Animat('rolka_historie.png', 250,250,SEL_MODE_RANDOM, 'slot1', 1,1, [1,5,26]) );
+		//animsArray.push( new Animat('rolka_2.png', 200,200,10, 'slot2', 1,1, [1,5,10]) );
+		//animsArray.push( new Animat('rolka_2.png', 200,200,10, 'slot4', 1,1, [1,5,10]) );
+		
+		const setManager = new NumberSetManager();
+		setManager.createSet([
+[1, 1],
+[1, 2],
+[2, 3],
+[2, 4],
+
+[3, 5],
+[3, 6],
+[3, 7],
+
+[4, 8],
+[5, 9],
+[5, 10],
+[6, 11],
+[6, 12],
+
+[7, 13],
+[7, 14],
+
+[8, 15],
+[8, 16],
+
+[8, 17],
+[8, 18],
+
+[8, 19],
+
+[9, 20],
+[9, 21],
+[9, 22],
+
+[0, 23],
+[0, 24],
+[0, 25],
+[0, 0]
+
+]);
+		// uniqueKeys to unikalne numery pierwszej rolki sposrod nieuzywanych kombinacji rolek
+		let uniqueKeys = setManager.getUniqueFirstElementsOfUnused();
+		let selectedUnusedCombination = [];
+		console.log(uniqueKeys);
+		
+		
+		function tickAll() {
+			animsArray.forEach( (anim, index) => {
+				if(anim.tick())
+					playStopTick();
+			});
+			if(state === ROLLING_DOWN)
+				if(speed > 5)
+					speed -= SPEED_DECREASE_STEP;
+
+			const allStopped = animsArray.every((anim) => {
+				return !anim.isRolling;
+			});
+			if(allStopped && state != READY_TO_SPIN)
+				state = ALL_STOPPED;
+			//requestAnimationFrame(tickAll);
+
+			if(allStopped) {
+				slowingTicksSound.pause();
+			}
+		}
+		setInterval(tickAll, 1);
+		//requestAnimationFrame(tickAll);
+		//tickAll();
+		//localStorage.clear();
+	</script>
+
+</body>
+</html>
