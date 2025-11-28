@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Merge Images</title>
+</head>
+<body>
+    <input type="file" id="fileInput" multiple accept="image/*">
+    <button id="mergeButton">Merge Images</button>
+    <br>
+    <canvas id="outputCanvas" style="display:none;"></canvas>
+    <img id="mergedImage" alt="Merged Image">
+    
+    <script>
+        document.getElementById('mergeButton').addEventListener('click', async () => {
+            const inputFiles = document.getElementById('fileInput').files;
+
+            if (inputFiles.length === 0) {
+                alert("Please select some images.");
+                return;
+            }
+
+            const images = [];
+            const scaledWidth = 250;  // Desired width for all images
+            const scaledHeight = 250; // Desired height for all images
+            let totalHeight = 0;
+
+            // Load and scale all images
+            for (const file of inputFiles) {
+                const img = await loadImage(URL.createObjectURL(file));
+                const scaledImage = await scaleImage(img, scaledWidth, scaledHeight);
+                images.push(scaledImage);
+                totalHeight += scaledHeight;
+            }
+
+            // Create canvas
+            const canvas = document.getElementById('outputCanvas');
+            canvas.width = scaledWidth;
+            canvas.height = totalHeight;
+            const ctx = canvas.getContext('2d');
+
+            // Draw images onto the canvas
+            let currentY = 0;
+            for (const img of images) {
+                ctx.drawImage(img, 0, currentY, scaledWidth, scaledHeight);
+                currentY += scaledHeight;
+            }
+
+            // Convert canvas to image
+            const mergedDataURL = canvas.toDataURL('image/png');
+            document.getElementById('mergedImage').src = mergedDataURL;
+            document.getElementById('mergedImage').style.display = 'block';
+        });
+
+        // Helper to load an image
+        function loadImage(src) {
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = (err) => reject(err);
+                img.src = src;
+            });
+        }
+
+        // Helper to scale an image
+        function scaleImage(img, width, height) {
+            return new Promise((resolve) => {
+                const tempCanvas = document.createElement('canvas');
+                tempCanvas.width = width;
+                tempCanvas.height = height;
+                const tempCtx = tempCanvas.getContext('2d');
+                tempCtx.drawImage(img, 0, 0, width, height);
+
+                // Create a new Image object with the scaled content
+                const scaledImg = new Image();
+                scaledImg.onload = () => resolve(scaledImg);
+                scaledImg.src = tempCanvas.toDataURL();
+            });
+        }
+    </script>
+</body>
+</html>
